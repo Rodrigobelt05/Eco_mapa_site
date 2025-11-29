@@ -1,0 +1,203 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eco Mapa - Pontos de Coleta</title>
+
+  <style>
+    body, html { height: 100%; margin: 0; font-family: Arial, sans-serif; }
+    #map { height: 100%; width: 100%; }
+    #searchBox {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 300px;
+      padding: 8px;
+      border-radius: 5px;
+      border: 1px solid #ccc;
+      z-index: 9999;
+    }
+  </style>
+
+  <!-- Firebase compat -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+  <!-- Google Maps -->
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyCHLvWt8oIVvTe4qBRKh7OvKOqnzJhNK9o&libraries=places"></script>
+</head>
+
+<body>
+
+  <!-- Campo de busca -->
+  <input
+    id="searchBox"
+    type="text"
+    placeholder="🔍 Buscar endereço..."
+  >
+
+  <!-- Mapa -->
+  <div id="map"></div>
+
+  <script>
+    // ============================
+    // 🔧 CONFIGURAÇÃO DO FIREBASE
+    // ============================
+    const firebaseConfig = {
+      apiKey: "AIzaSyBMnKe_-ZNcCGdGLYJHHNZtGWPY4kbIX3w",
+      authDomain: "eco-mapa-477702.firebaseapp.com",
+      projectId: "eco-mapa-477702",
+      storageBucket: "eco-mapa-477702.firebasestorage.app",
+      messagingSenderId: "164100320164",
+      appId: "1:164100320164:web:934f18c34e8d6925dbef31"
+    };
+
+    // Inicializa Firebase e Firestore
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+
+    // ============================
+    // 🌎 VARIÁVEIS GLOBAIS
+    // ============================
+    let map;
+    let directionsService, directionsRenderer;
+
+    // ============================
+    // 🗺️ FUNÇÃO PRINCIPAL
+    // ============================
+    function initMap() {
+      map = new google.maps.Map(document.getElementById("map"), {
+        center: { lat: -15.793889, lng: -47.882778 }, // Brasília
+        zoom: 12
+      });
+
+      // Inicializa rotas
+      directionsService = new google.maps.DirectionsService();
+      directionsRenderer = new google.maps.DirectionsRenderer({ map: map });
+
+      // ============================
+      // 📍 LOCALIZAÇÃO DO USUÁRIO
+      // ============================
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition((pos) => {
+          const userPos = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude
+          };
+
+          // marcador azul do usuário
+          new google.maps.Marker({
+            position: userPos,
+            map: map,
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 8,
+              fillColor: "#1976d2",
+              fillOpacity: 1,
+              strokeWeight: 2,
+              strokeColor: "#fff"
+            },
+            title: "Você está aqui!"
+          });
+
+          map.setCenter(userPos);
+        });
+      }
+
+      // ============================
+      // 🔍 BUSCA DE ENDEREÇO
+      // ============================
+      const input = document.getElementById("searchBox");
+      const searchBox = new google.maps.places.SearchBox(input);
+
+      searchBox.addListener("places_changed", () => {
+        const places = searchBox.getPlaces();
+        if (places.length === 0) return;
+        const place = places[0];
+        if (!place.geometry) return;
+        map.setCenter(place.geometry.location);
+        map.setZoom(14);
+      });
+
+      // ============================
+      // 📡 MARCADORES DO FIRESTORE
+      // ============================
+      db.collection("points").onSnapshot((snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type === "added") {
+            const data = change.doc.data();
+
+            // Cria marcador
+            const marker = new google.maps.Marker({
+              position: { lat: data.lat, lng: data.lng },
+              map: map,
+              title: data.name
+            });
+
+            // Cria infoWindow (popup)
+            const infoWindow = new google.maps.InfoWindow({
+              content: `
+                <div style="font-family: Arial; font-size: 14px;">
+                  <b style="color:#2E7D32;">${data.name}</b><br>
+                  ${data.address}<br>
+                  <small>Categoria: ${data.category || "geral"}</small><br><br>
+                  <button id="rotaBtn" style="padding:6px 10px;background:#2E7D32;color:#fff;border:none;border-radius:5px;cursor:pointer;">
+                    Traçar rota
+                  </button>
+                </div>
+              `
+            });
+
+            // Evento: abre popup ao clicar
+            marker.addListener("click", () => {
+              infoWindow.open(map, marker);
+
+              // Quando o popup abrir, adiciona evento ao botão "Traçar rota"
+              google.maps.event.addListenerOnce(infoWindow, "domready", () => {
+                document.getElementById("rotaBtn").addEventListener("click", () => {
+                  if (navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition((pos) => {
+                      const origem = {
+                        lat: pos.coords.latitude,
+                        lng: pos.coords.longitude
+                      };
+                      const destino = {
+                        lat: data.lat,
+                        lng: data.lng
+                      };
+
+                      const request = {
+                        origin: origem,
+                        destination: destino,
+                        travelMode: google.maps.TravelMode.DRIVING
+                      };
+
+                      directionsService.route(request, (result, status) => {
+                        if (status === "OK") {
+                          directionsRenderer.setDirections(result);
+                        } else {
+                          alert("Erro ao traçar rota: " + status);
+                        }
+                      });
+                    });
+                  } else {
+                    alert("Geolocalização não suportada no seu navegador.");
+                  }
+                });
+              });
+            });
+          }
+        });
+      });
+    }
+
+    // ============================
+    // 🚀 INICIALIZA MAPA
+    // ============================
+    window.onload = initMap;
+  </script>
+
+</body>
+</html>
